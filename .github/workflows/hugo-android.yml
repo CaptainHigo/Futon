@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-  actions: read
 concurrency:
   group: futon-hugo
   cancel-in-progress: false
@@ -40,63 +39,37 @@ jobs:
           name: Futon-Hugo-unsigned
           path: app/build/outputs/apk/hugo/app-hugo-unsigned.apk
           if-no-files-found: error
-      - name: Créer la signature personnelle et sa copie chiffrée
+      - name: Signer avec la clé de Futon Hugo
+        id: signature
         env:
+          HUGO_RECOVERY_KEY: ${{ secrets.FUTON_HUGO_RECOVERY_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          umask 077
-          # This enrollment runs only before the first Hugo signing certificate is registered.
-          assets=$(gh release view hugo-test --json assets --jq '.assets[].name')
-          if grep -Fxq 'Futon-Hugo-signing.cms' <<< "$assets"; then
-            echo "::error::La signature personnelle existe déjà. Utiliser la procédure de signature avec la clé conservée."
-            exit 1
+          if [[ -z "$HUGO_RECOVERY_KEY" ]]; then
+            echo "APK compilé. Pour publier, signer l’artefact Futon-Hugo-unsigned avec scripts/sign-hugo.sh ou configurer le secret FUTON_HUGO_RECOVERY_KEY." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          keydir=$(mktemp -d)
-          trap 'rm -rf "$keydir"' EXIT
-          openssl rand -hex 32 > "$keydir/password"
-          keytool -genkeypair -storetype PKCS12 -keystore "$keydir/signing.p12" -storepass:file "$keydir/password" -alias hugo -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 10950 -dname "CN=Futon Hugo"
-          tar -C "$keydir" -cf - signing.p12 password | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out "$RUNNER_TEMP/Futon-Hugo-signing.cms" .github/signing/hugo-recipient.pem
-          "$HUGO_BUILD_TOOLS/apksigner" sign --ks "$keydir/signing.p12" --ks-key-alias hugo --ks-pass "file:$keydir/password" --v4-signing-enabled false --out Futon-Hugo.apk app/build/outputs/apk/hugo/app-hugo-unsigned.apk
-          "$HUGO_BUILD_TOOLS/apksigner" verify --verbose --print-certs Futon-Hugo.apk
-          gh release upload hugo-test "$RUNNER_TEMP/Futon-Hugo-signing.cms"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Futon-Hugo-signing-envelope
-          path: ${{ runner.temp }}/Futon-Hugo-signing.cms
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Futon-Hugo
-          path: Futon-Hugo.apk
-          if-no-files-found: error
-      - name: Publier l'APK personnel
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload hugo-test Futon-Hugo.apk --clobber
-  installation:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Futon-Hugo
-          path: new
-      - uses: actions/download-artifact@v4
-        with:
-          name: Futon-Hugo
-          path: legacy
-          run-id: 40976331115
-          github-token: ${{ github.token }}
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          printf '%s\n' "$HUGO_RECOVERY_KEY" > "$work/recovery.pem"
+          unset HUGO_RECOVERY_KEY
+          gh release download hugo-test --pattern Futon-Hugo-signing.cms --dir "$work"
+          APKSIGNER="$HUGO_BUILD_TOOLS/apksigner" scripts/sign-hugo.sh \
+            app/build/outputs/apk/hugo/app-hugo-unsigned.apk "$work/Futon-Hugo-signing.cms" "$work/recovery.pem" Futon-Hugo.apk
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
+      - name: Préparer Futon Dev pour le test de coexistence
+        if: steps.signature.outputs.signed == 'true'
+        run: ./gradlew :app:assembleDebug --no-daemon
       - name: Activer l'accélération de l'émulateur
+        if: steps.signature.outputs.signed == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Tester l'installation et les données conservées
+        if: steps.signature.outputs.signed == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -104,13 +77,24 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            adb install legacy/app-debug.apk
+            adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell run-as io.github.landwarderer.futon.debug mkdir -p files
             adb shell run-as io.github.landwarderer.futon.debug touch files/donnees-conservees
             adb shell pm uninstall -k --user 0 io.github.landwarderer.futon.debug
-            adb install new/Futon-Hugo.apk
+            adb install Futon-Hugo.apk
             adb shell pm path io.github.landwarderer.futon.hugo | grep -F 'base.apk'
-            adb install legacy/app-debug.apk
+            adb install app/build/outputs/apk/debug/app-debug.apk
             adb shell run-as io.github.landwarderer.futon.debug ls files/donnees-conservees
-            adb install -r new/Futon-Hugo.apk
+            adb install -r Futon-Hugo.apk
             adb shell am start -W -n io.github.landwarderer.futon.hugo/io.github.landwarderer.futon.main.ui.MainActivity | grep -F 'Status: ok'
+      - uses: actions/upload-artifact@v4
+        if: steps.signature.outputs.signed == 'true'
+        with:
+          name: Futon-Hugo
+          path: Futon-Hugo.apk
+          if-no-files-found: error
+      - name: Publier l'APK testé
+        if: steps.signature.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload hugo-test Futon-Hugo.apk --clobber
