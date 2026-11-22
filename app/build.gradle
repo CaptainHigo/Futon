@@ -67,6 +67,14 @@ android {
 			signingConfig signingConfigs.release
 			buildConfigField "String", "SENTRY_DSN", "\"${System.getenv('SENTRY_DSN') ?: ''}\""
 		}
+		hugo {
+			initWith release
+			applicationIdSuffix = '.hugo'
+			matchingFallbacks = ['release']
+			minifyEnabled false
+			shrinkResources false
+			signingConfig = null
+		}
 		nightly {
 			initWith release
 			applicationIdSuffix = '.nightly'
@@ -91,6 +99,8 @@ android {
         }
     }
 	sourceSets {
+		hugo.java.srcDir 'src/release/kotlin'
+		hugo.res.srcDir 'src/release/res'
 		androidTest.assets.srcDirs += files("$projectDir/schemas".toString())
 		main.java.srcDirs += 'src/main/kotlin/'
 	}

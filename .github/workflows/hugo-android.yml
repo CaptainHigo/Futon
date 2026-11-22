@@ -22,26 +22,49 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
-      - name: Conserver la signature de test
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: futon-hugo-debug-signing-v1
-      - name: Compiler et vérifier
+      - name: Compiler et vérifier Futon Hugo
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug testDebugUnitTest lintDebug --no-daemon -PversionCode=90902 -PversionName=9.9-hugo.2 || {
-            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
-            exit 1
-          }
+          ./gradlew assembleHugo testHugoUnitTest lintHugo --no-daemon -PversionCode=90903 -PversionName=9.9-hugo.3
+      - name: Vérifier l'identité Android
+        run: |
+          build_tools=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1 | xargs dirname)
+          echo "HUGO_BUILD_TOOLS=$build_tools" >> "$GITHUB_ENV"
+          apk=app/build/outputs/apk/hugo/app-hugo-unsigned.apk
+          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/hugo-badging"
+          grep -F "package: name='io.github.landwarderer.futon.hugo'" "$RUNNER_TEMP/hugo-badging"
+          grep -Fx "application-label:'Futon Hugo'" "$RUNNER_TEMP/hugo-badging"
       - uses: actions/upload-artifact@v4
         with:
-          name: Futon-Hugo
-          path: app/build/outputs/apk/debug/*.apk
-      - name: Publier APK
+          name: Futon-Hugo-unsigned
+          path: app/build/outputs/apk/hugo/app-hugo-unsigned.apk
+          if-no-files-found: error
+      - name: Créer la signature personnelle et sa copie chiffrée
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Futon-Hugo.apk
-          gh release view hugo-test >/dev/null 2>&1 || gh release create hugo-test --title 'Futon Hugo — test' --prerelease --notes 'Version personnalisée : notes /10 par 0,5 et mémos par chapitre. Fiche du manhwa → menu → Ma note et mes mémos. Sauvegarder les Paramètres pour inclure ces données. Signature de développement : exporter avant toute réinstallation.'
-          gh release upload hugo-test Futon-Hugo.apk --clobber
+          set -euo pipefail
+          umask 077
+          # This enrollment runs only before the first Hugo signing certificate is registered.
+          assets=$(gh release view hugo-test --json assets --jq '.assets[].name')
+          if grep -Fxq 'Futon-Hugo-signing.cms' <<< "$assets"; then
+            echo "::error::La signature personnelle existe déjà. Utiliser la procédure de signature avec la clé conservée."
+            exit 1
+          fi
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          openssl rand -hex 32 > "$keydir/password"
+          keytool -genkeypair -storetype PKCS12 -keystore "$keydir/signing.p12" -storepass:file "$keydir/password" -alias hugo -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 10950 -dname "CN=Futon Hugo"
+          tar -C "$keydir" -cf - signing.p12 password | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out "$RUNNER_TEMP/Futon-Hugo-signing.cms" .github/signing/hugo-recipient.pem
+          "$HUGO_BUILD_TOOLS/apksigner" sign --ks "$keydir/signing.p12" --ks-key-alias hugo --ks-pass "file:$keydir/password" --v4-signing-enabled false --out Futon-Hugo.apk app/build/outputs/apk/hugo/app-hugo-unsigned.apk
+          "$HUGO_BUILD_TOOLS/apksigner" verify --verbose --print-certs Futon-Hugo.apk
+          gh release upload hugo-test "$RUNNER_TEMP/Futon-Hugo-signing.cms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Futon-Hugo
+          path: Futon-Hugo.apk
+          if-no-files-found: error
+      - name: Publier l'APK personnel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload hugo-test Futon-Hugo.apk --clobber
