@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: futon-hugo
   cancel-in-progress: false
@@ -25,7 +26,7 @@ jobs:
       - name: Compiler et vérifier Futon Hugo
         run: |
           chmod +x gradlew
-          ./gradlew assembleHugo testHugoUnitTest lintHugo --no-daemon -PversionCode=90903 -PversionName=9.9-hugo.3
+          ./gradlew :app:assembleHugo :app:testDebugUnitTest :app:lintHugo --no-daemon -PversionCode=90903 -PversionName=9.9-hugo.3
       - name: Vérifier l'identité Android
         run: |
           build_tools=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1 | xargs dirname)
@@ -61,6 +62,11 @@ jobs:
           gh release upload hugo-test "$RUNNER_TEMP/Futon-Hugo-signing.cms"
       - uses: actions/upload-artifact@v4
         with:
+          name: Futon-Hugo-signing-envelope
+          path: ${{ runner.temp }}/Futon-Hugo-signing.cms
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: Futon-Hugo
           path: Futon-Hugo.apk
           if-no-files-found: error
@@ -68,3 +74,43 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload hugo-test Futon-Hugo.apk --clobber
+  installation:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Futon-Hugo
+          path: new
+      - uses: actions/download-artifact@v4
+        with:
+          name: Futon-Hugo
+          path: legacy
+          run-id: 40976331115
+          github-token: ${{ github.token }}
+      - name: Activer l'accélération de l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tester l'installation et les données conservées
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install legacy/app-debug.apk
+            adb shell run-as io.github.landwarderer.futon.debug mkdir -p files
+            adb shell run-as io.github.landwarderer.futon.debug touch files/donnees-conservees
+            adb shell pm uninstall -k --user 0 io.github.landwarderer.futon.debug
+            adb install new/Futon-Hugo.apk
+            adb shell pm path io.github.landwarderer.futon.hugo | grep -F 'base.apk'
+            adb install legacy/app-debug.apk
+            adb shell run-as io.github.landwarderer.futon.debug ls files/donnees-conservees
+            adb install -r new/Futon-Hugo.apk
+            adb shell am start -W -n io.github.landwarderer.futon.hugo/io.github.landwarderer.futon.main.ui.MainActivity | grep -F 'Status: ok'
