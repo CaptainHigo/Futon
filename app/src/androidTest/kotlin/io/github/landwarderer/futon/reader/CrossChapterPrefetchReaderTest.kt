@@ -2,6 +2,9 @@ package io.github.landwarderer.futon.reader
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
@@ -11,6 +14,7 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
+import io.github.landwarderer.futon.R
 import io.github.landwarderer.futon.SampleData
 import io.github.landwarderer.futon.core.cache.MemoryContentCache
 import io.github.landwarderer.futon.core.cache.SafeDeferred
@@ -23,6 +27,8 @@ import io.github.landwarderer.futon.core.prefs.ReaderMode
 import io.github.landwarderer.futon.reader.ui.ReaderActivity
 import io.github.landwarderer.futon.reader.ui.ReaderState
 import io.github.landwarderer.futon.reader.ui.ReaderViewModel
+import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonReaderFragment
+import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonScalingFrame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -31,6 +37,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -78,6 +85,79 @@ class CrossChapterPrefetchReaderTest {
     @Test
     fun disabledPreloadingStillAppendsMetadataWithoutPrefetchingImages() = runBlocking {
         checkPrefetch(ReaderMode.STANDARD, enabled = false)
+    }
+
+    @Test
+    fun manualWebtoonNavigatesNewestFirstFeedInReadingOrder() = runBlocking {
+        cache.clear(TestMangaSource)
+        val id = -System.nanoTime()
+        PageServer().use { server ->
+            val chapters = (181 downTo 179).mapIndexed { index, n ->
+                MangaChapter(id = n.toLong(), title = "Chapter $n", number = index + 1f, volume = 0,
+                    url = "https://example.invalid/$id/$n", uploadDate = 0, scanlator = null, branch = null,
+                    source = TestMangaSource)
+            }
+            for (chapter in chapters) {
+                val pages = (1..10).map { page ->
+                    MangaPage(chapter.id * 100 + page, "${server.url}/${chapter.id}/$page", null, MangaParserSource.MANGADEX)
+                }
+                cache.putPages(TestMangaSource, chapter.url, SafeDeferred(CompletableDeferred(Result.success(pages))))
+            }
+            val manga = SampleData.mangaDetails.copy(id = id, title = "Webtoon navigation", source = TestMangaSource,
+                url = "https://example.invalid/$id", publicUrl = "https://example.invalid/$id", chapters = chapters,
+                tags = emptySet(), contentRating = ContentRating.SAFE, description = null, coverUrl = "", largeCoverUrl = null)
+            cache.putDetails(TestMangaSource, manga.url, SafeDeferred(CompletableDeferred(Result.success(manga))))
+            data.saveReaderMode(manga, ReaderMode.WEBTOON)
+            val intent = ReaderIntent.Builder(context).mangaId(id).state(ReaderState(180, 8, 0)).build().intent
+            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                lateinit var model: ReaderViewModel
+                scenario.onActivity { model = ViewModelProvider(it)[ReaderViewModel::class.java] }
+                withTimeout(30_000) { model.content.first { it.pages.any { p -> p.chapterId == 181L } } }
+                val sequence = model.content.value.pages.map { it.chapterId }.distinct()
+                assertEquals(181L, sequence[sequence.indexOf(180L) + 1])
+                awaitRequest(server, "/180/9", ReaderMode.WEBTOON)
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                lateinit var before: ReaderState
+                scenario.onActivity { activity ->
+                    val reader = activity.supportFragmentManager.findFragmentById(R.id.container) as WebtoonReaderFragment
+                    before = requireNotNull(reader.getCurrentState())
+                    assertFalse(activity.findViewById<View>(R.id.appbar_top).isShown)
+                    activity.tapPage(1)
+                }
+                delay(450)
+                scenario.onActivity { activity ->
+                    val reader = activity.supportFragmentManager.findFragmentById(R.id.container) as WebtoonReaderFragment
+                    assertEquals(before, reader.getCurrentState())
+                    assertFalse(activity.findViewById<View>(R.id.appbar_top).isShown)
+                    activity.tapPage(2)
+                    assertTrue(activity.findViewById<View>(R.id.appbar_top).isShown)
+                    activity.tapPage(2)
+                    assertFalse(activity.findViewById<View>(R.id.appbar_top).isShown)
+                    assertEquals(1f, activity.findViewById<WebtoonScalingFrame>(R.id.frame).zoom, 0.001f)
+                    activity.tapPage(2)
+                    assertTrue(activity.findViewById<View>(R.id.button_next).performClick())
+                }
+                withTimeout(30_000) { model.uiState.first { it?.chapter?.id == 181L } }
+                scenario.onActivity { it.findViewById<View>(R.id.button_prev).performClick() }
+                withTimeout(30_000) { model.uiState.first { it?.chapter?.id == 180L } }
+                scenario.onActivity { it.findViewById<View>(R.id.button_prev).performClick() }
+                withTimeout(30_000) { model.uiState.first { it?.chapter?.id == 179L } }
+            }
+        }
+    }
+
+    private fun ReaderActivity.tapPage(count: Int) {
+        val decor = window.decorView
+        val base = SystemClock.uptimeMillis() - 140
+        repeat(count) { index ->
+            val down = base + 80 * index
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, down + if (action == MotionEvent.ACTION_UP) 20 else 0,
+                    action, decor.width * 0.75f, decor.height * 0.50f, 0)
+                dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
     }
 
     private suspend fun checkPrefetch(mode: ReaderMode, enabled: Boolean) {

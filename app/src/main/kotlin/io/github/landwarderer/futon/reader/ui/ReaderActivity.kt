@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.viewModels
@@ -69,6 +70,7 @@ import io.github.landwarderer.futon.reader.ui.config.ReaderConfigSheet
 import io.github.landwarderer.futon.reader.ui.pager.ReaderPage
 import io.github.landwarderer.futon.reader.ui.pager.ReaderUiState
 import io.github.landwarderer.futon.reader.ui.tapgrid.TapGridDispatcher
+import io.github.landwarderer.futon.reader.ui.tapgrid.WebtoonHudTaps
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import androidx.appcompat.R as appcompatR
@@ -110,10 +112,13 @@ class ReaderActivity :
     private lateinit var scrollTimer: ScrollTimer
     private lateinit var pageSaveHelper: PageSaveHelper
     private lateinit var touchHelper: TapGridDispatcher
+    private lateinit var hudTaps: WebtoonHudTaps
+    private val manualWebtoon: Boolean
+        get() = readerMode == ReaderMode.WEBTOON && settings.isWebtoonManualScrollEnabled
     private lateinit var controlDelegate: ReaderControlDelegate
     private var gestureInsets: Insets = Insets.NONE
     private lateinit var readerManager: ReaderManager
-    private val hideUiRunnable = Runnable { setUiIsVisible(false) }
+    private val hideUiRunnable = Runnable { if (!manualWebtoon) setUiIsVisible(false) }
 
     // Tracks whether the foldable device is in an unfolded state (half-opened or flat)
     private var isFoldUnfolded: Boolean = false
@@ -124,6 +129,9 @@ class ReaderActivity :
         readerManager = ReaderManager(supportFragmentManager, viewBinding.container, settings)
         setDisplayHomeAsUp(isEnabled = true, showUpAsClose = false)
         touchHelper = TapGridDispatcher(viewBinding.root, this)
+        val touchConfig = ViewConfiguration.get(this)
+        hudTaps = WebtoonHudTaps(touchConfig.scaledTouchSlop, touchConfig.scaledDoubleTapSlop,
+            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout())
         scrollTimer = scrollTimerFactory.create(resources, this, this)
         pageSaveHelper = pageSaveHelperFactory.create(this)
         controlDelegate = ReaderControlDelegate(resources, settings, tapGridSettings, this)
@@ -266,8 +274,12 @@ class ReaderActivity :
         }
         if (readerManager.currentMode != mode) {
             readerManager.replace(mode)
+            if (mode == ReaderMode.WEBTOON && settings.isWebtoonManualScrollEnabled) {
+                scrollTimer.setActive(false)
+                setUiIsVisible(false)
+            }
         }
-        if (viewBinding.appbarTop.isVisible) {
+        if (viewBinding.appbarTop.isVisible && !(mode == ReaderMode.WEBTOON && settings.isWebtoonManualScrollEnabled)) {
             lifecycle.postDelayed(TimeUnit.SECONDS.toMillis(1), hideUiRunnable)
         }
         viewBinding.actionsView.setSliderReversed(mode == ReaderMode.REVERSED)
@@ -291,11 +303,11 @@ class ReaderActivity :
     }
 
     override fun onGridTouch(area: TapGridArea): Boolean {
-        return isReaderResumed() && controlDelegate.onGridTouch(area)
+        return !manualWebtoon && isReaderResumed() && controlDelegate.onGridTouch(area)
     }
 
     override fun onGridLongTouch(area: TapGridArea) {
-        if (isReaderResumed()) {
+        if (!manualWebtoon && isReaderResumed()) {
             controlDelegate.onGridLongTouch(area)
         }
     }
@@ -317,7 +329,25 @@ class ReaderActivity :
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        touchHelper.dispatchTouchEvent(ev)
+        if (manualWebtoon) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (isReaderResumed() && onProcessTouch(ev.rawX.toInt(), ev.rawY.toInt())) {
+                        hudTaps.down(ev.rawX, ev.rawY)
+                    } else {
+                        hudTaps.cancel()
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> hudTaps.move(ev.rawX, ev.rawY)
+                MotionEvent.ACTION_UP -> if (hudTaps.up(ev.rawX, ev.rawY, ev.downTime, ev.eventTime) && isReaderResumed()) {
+                    toggleUiVisibility()
+                }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> hudTaps.cancel()
+            }
+        } else {
+            hudTaps.cancel()
+            touchHelper.dispatchTouchEvent(ev)
+        }
         if (!viewBinding.timerControl.hasGlobalPoint(ev.rawX.toInt(), ev.rawY.toInt())) {
             scrollTimer.onTouchEvent(ev)
         }

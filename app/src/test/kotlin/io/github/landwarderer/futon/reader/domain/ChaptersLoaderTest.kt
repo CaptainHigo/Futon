@@ -82,6 +82,7 @@ class ChaptersLoaderTest {
         }
         val details = mock(MangaDetails::class.java)
         `when`(details.allChapters).thenReturn(chapters)
+        `when`(details.chapters).thenReturn(chapters.groupBy { it.branch })
         val loader = ChaptersLoader(factory)
         loader.init(details)
         return Fixture(loader, repository, details, chapters)

@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import io.github.landwarderer.futon.core.parser.MangaRepository
 import io.github.landwarderer.futon.details.data.MangaDetails
+import io.github.landwarderer.futon.details.data.chapterAtOffset
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaPage
 import io.github.landwarderer.futon.reader.ui.pager.ReaderPage
@@ -34,11 +35,8 @@ class ChaptersLoader @Inject constructor(
 	}
 
 	suspend fun loadPrevNextChapter(manga: MangaDetails, currentId: Long, isNext: Boolean): Boolean {
-		val chapters = manga.allChapters
-		val predicate: (MangaChapter) -> Boolean = { it.id == currentId }
-		val index = if (isNext) chapters.indexOfFirst(predicate) else chapters.indexOfLast(predicate)
-		if (index == -1) return false
-		val newChapter = chapters.getOrNull(if (isNext) index + 1 else index - 1) ?: return false
+		val current = peekChapter(currentId) ?: return false
+		val newChapter = manga.chapterAtOffset(current, if (isNext) 1 else -1) ?: return false
 		if (mutex.withLock { newChapter.id in chapterPages }) return false
 		val newPages = loadChapter(newChapter.id)
 		if (newPages.isEmpty()) return false

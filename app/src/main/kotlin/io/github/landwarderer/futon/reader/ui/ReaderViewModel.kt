@@ -28,6 +28,7 @@ import io.github.landwarderer.futon.core.util.ext.call
 import io.github.landwarderer.futon.core.util.ext.firstNotNull
 import io.github.landwarderer.futon.core.util.ext.requireValue
 import io.github.landwarderer.futon.details.data.MangaDetails
+import io.github.landwarderer.futon.details.data.chapterAtOffset
 import io.github.landwarderer.futon.details.domain.DetailsInteractor
 import io.github.landwarderer.futon.details.domain.DetailsLoadUseCase
 import io.github.landwarderer.futon.details.domain.ProgressUpdateUseCase
@@ -173,11 +174,17 @@ class ReaderViewModel @Inject constructor(
         valueProducer = { isWebtoonGapsEnabled },
     )
 
-    val isWebtoonPullGestureEnabled = settings.observeAsStateFlow(
-        scope = viewModelScope + Dispatchers.IO,
-        key = AppSettings.KEY_WEBTOON_PULL_GESTURE,
-        valueProducer = { isWebtoonPullGestureEnabled },
+    val isWebtoonManualScrollEnabled = settings.observeAsStateFlow(
+        scope = viewModelScope,
+        key = AppSettings.KEY_WEBTOON_MANUAL_SCROLL,
+        valueProducer = { isWebtoonManualScrollEnabled },
     )
+
+    val isWebtoonPullGestureEnabled = combine(
+        isWebtoonManualScrollEnabled,
+        settings.observeAsFlow(AppSettings.KEY_WEBTOON_PULL_GESTURE) { isWebtoonPullGestureEnabled },
+    ) { manual, pull -> pull && !manual }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, settings.isWebtoonPullGestureEnabled && !settings.isWebtoonManualScrollEnabled)
 
     val defaultWebtoonZoomOut = observeIsWebtoonZoomEnabled().flatMapLatest {
         if (it) {
@@ -324,13 +331,8 @@ class ReaderViewModel @Inject constructor(
             prevJob?.cancelAndJoin()
             val prevState = readingState.requireValue()
             val newChapterId = if (delta != 0) {
-                val allChapters = mangaDetails.requireValue().allChapters
-                var index = allChapters.indexOfFirst { x -> x.id == prevState.chapterId }
-                if (index < 0) {
-                    return@launchLoadingJob
-                }
-                index += delta
-                (allChapters.getOrNull(index) ?: return@launchLoadingJob).id
+                val current = chaptersLoader.peekChapter(prevState.chapterId) ?: return@launchLoadingJob
+                mangaDetails.requireValue().chapterAtOffset(current, delta)?.id ?: return@launchLoadingJob
             } else {
                 prevState.chapterId
             }
@@ -353,8 +355,8 @@ class ReaderViewModel @Inject constructor(
         stateChangeJob = launchJob(Dispatchers.IO) {
             prevJob?.cancelAndJoin()
             loadingJob?.join()
-            if (pages.size != content.value.pages.size) {
-                return@launchJob // TODO
+            if (pages !== content.value.pages) {
+                return@launchJob
             }
             val centerPos = (lowerPos + upperPos) / 2
             pages.getOrNull(centerPos)?.let { page ->

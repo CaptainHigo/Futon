@@ -38,7 +38,8 @@ class WebtoonScalingFrame @JvmOverloads constructor(
 	ZoomControl.ZoomControlListener {
 
 	private val scaleDetector = ScaleGestureDetector(context, this)
-	private val gestureDetector = GestureDetector(context, GestureListener())
+	private val gestureListener = GestureListener()
+	private val gestureDetector = GestureDetector(context, gestureListener)
 	private val overScroller = OverScroller(context, AccelerateDecelerateInterpolator())
 
 	private val transformMatrix = Matrix()
@@ -55,6 +56,13 @@ class WebtoonScalingFrame @JvmOverloads constructor(
 	private val targetHitRect = Rect()
 	private var animator: ValueAnimator? = null
 	private var pendingScroll = 0
+
+	var isManualScrolling = false
+		set(value) {
+			field = value
+			gestureDetector.setOnDoubleTapListener(if (value) null else gestureListener)
+			scaleDetector.isQuickScaleEnabled = !value
+		}
 
 	var isZoomEnable = false
 		set(value) {

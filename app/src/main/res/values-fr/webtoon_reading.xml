@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="webtoon_manual_scroll">Défilement manuel en mode Webtoon</string>
+	<string name="webtoon_manual_scroll_summary">Glisse le doigt pour défiler. Touche deux fois la page pour afficher ou masquer les commandes.</string>
+</resources>

@@ -70,6 +70,13 @@
 
 	<SwitchPreferenceCompat
 		android:defaultValue="true"
+		android:disableDependentsState="true"
+		android:key="webtoon_manual_scroll"
+		android:summary="@string/webtoon_manual_scroll_summary"
+		android:title="@string/webtoon_manual_scroll" />
+
+	<SwitchPreferenceCompat
+		android:defaultValue="true"
 		android:key="webtoon_zoom"
 		android:summary="@string/webtoon_zoom_summary"
 		android:title="@string/webtoon_zoom" />
@@ -129,6 +136,7 @@
     <SwitchPreferenceCompat
         android:defaultValue="false"
         android:key="webtoon_pull_gesture"
+        android:dependency="webtoon_manual_scroll"
         android:summary="@string/enable_pull_gesture_summary"
         android:title="@string/enable_pull_gesture_title" />
 

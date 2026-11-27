@@ -63,6 +63,9 @@ class WebtoonReaderFragment : BaseReaderFragment<FragmentReaderWebtoonBinding>()
 			}
 			setOnPullGestureListener(this@WebtoonReaderFragment)
 		}
+		viewModel.isWebtoonManualScrollEnabled.observe(viewLifecycleOwner) {
+			binding.frame.isManualScrolling = it
+		}
 		viewModel.isWebtoonZooEnabled.observe(viewLifecycleOwner) {
 			binding.frame.isZoomEnable = it
 		}

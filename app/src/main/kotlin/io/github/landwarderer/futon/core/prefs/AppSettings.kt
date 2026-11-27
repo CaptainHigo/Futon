@@ -540,6 +540,9 @@ class AppSettings internal constructor(
 	val isRelatedMangaEnabled: Boolean
 		get() = prefs.getBoolean(KEY_RELATED_MANGA, true)
 
+	val isWebtoonManualScrollEnabled: Boolean
+		get() = prefs.getBoolean(KEY_WEBTOON_MANUAL_SCROLL, true)
+
 	val isWebtoonZoomEnabled: Boolean
 		get() = prefs.getBoolean(KEY_WEBTOON_ZOOM, true)
 
@@ -873,6 +876,7 @@ class AppSettings internal constructor(
 		const val KEY_HISTORY_ORDER = "history_order"
 		const val KEY_FAVORITES_ORDER = "fav_order"
 		const val KEY_WEBTOON_GAPS = "webtoon_gaps"
+		const val KEY_WEBTOON_MANUAL_SCROLL = "webtoon_manual_scroll"
 		const val KEY_WEBTOON_ZOOM = "webtoon_zoom"
 		const val KEY_WEBTOON_ZOOM_OUT = "webtoon_zoom_out"
 		const val KEY_WEBTOON_PULL_GESTURE = "webtoon_pull_gesture"

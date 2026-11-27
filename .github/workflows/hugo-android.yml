@@ -25,7 +25,7 @@ jobs:
       - name: Compiler et vérifier Futon Hugo
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleHugo :app:testDebugUnitTest :app:lintHugo --no-daemon -PversionCode=90903 -PversionName=9.9-hugo.3
+          ./gradlew :app:assembleHugo :app:testDebugUnitTest :app:lintHugo --no-daemon -PversionCode=90904 -PversionName=9.9-hugo.4
       - name: Vérifier l'identité Android
         run: |
           build_tools=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1 | xargs dirname)
@@ -38,6 +38,12 @@ jobs:
         with:
           name: Futon-Hugo-unsigned
           path: app/build/outputs/apk/hugo/app-hugo-unsigned.apk
+          if-no-files-found: error
+      - name: Fournir l’outil de signature pour la compilation locale
+        uses: actions/upload-artifact@v4
+        with:
+          name: Futon-Hugo-apksigner
+          path: ${{ env.HUGO_BUILD_TOOLS }}/lib/apksigner.jar
           if-no-files-found: error
       - name: Signer avec la clé de Futon Hugo
         id: signature
@@ -59,15 +65,21 @@ jobs:
           APKSIGNER="$HUGO_BUILD_TOOLS/apksigner" scripts/sign-hugo.sh \
             app/build/outputs/apk/hugo/app-hugo-unsigned.apk "$work/Futon-Hugo-signing.cms" "$work/recovery.pem" Futon-Hugo.apk
           echo 'signed=true' >> "$GITHUB_OUTPUT"
-      - name: Préparer Futon Dev pour le test de coexistence
-        if: steps.signature.outputs.signed == 'true'
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Préparer les tests Android du lecteur
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Activer l'accélération de l'émulateur
-        if: steps.signature.outputs.signed == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Tester les gestes Webtoon et les flèches de chapitre
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: ./gradlew :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=io.github.landwarderer.futon.reader.CrossChapterPrefetchReaderTest#manualWebtoonNavigatesNewestFirstFeedInReadingOrder' --no-daemon
       - name: Tester l'installation et les données conservées
         if: steps.signature.outputs.signed == 'true'
         uses: reactivecircus/android-emulator-runner@v2

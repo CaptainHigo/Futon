@@ -33,7 +33,10 @@ data class MangaDetails(
     val id: Long
         get() = manga.id
 
-    val allChapters: List<MangaChapter> by lazy { mergeChapters() }
+    val allChapters: List<MangaChapter> by lazy {
+        val merged = mergeChapters()
+        if (isNovel) merged else merged.inReadingOrder()
+    }
 
     val chapters: Map<String?, List<MangaChapter>> by lazy {
         allChapters.groupBy { it.branch }
@@ -60,8 +63,8 @@ data class MangaDetails(
 
     private val mergedManga by lazy {
         if (localManga == null) {
-            // fast path
-            manga.withOverride(override)
+            val result = manga.withOverride(override)
+            if (result.chapters == null || result.chapters === allChapters) result else result.copy(chapters = allChapters)
         } else {
             manga.copy(
                 title = override?.title.ifNullOrEmpty { manga.title },
@@ -95,17 +98,14 @@ data class MangaDetails(
         if (chapters.isNullOrEmpty()) {
             return localChapters
         }
-        val localMap = if (localChapters.isNotEmpty()) {
-            localChapters.associateByTo(LinkedHashMap(localChapters.size)) { it.id }
-        } else {
-            null
-        }
+        if (localChapters.isEmpty()) return chapters
+        val localMap = localChapters.associateByTo(LinkedHashMap(localChapters.size)) { it.id }
         val result = ArrayList<MangaChapter>(chapters.size)
         for (chapter in chapters) {
-            val local = localMap?.remove(chapter.id)
+            val local = localMap.remove(chapter.id)
             result += local ?: chapter
         }
-        if (!localMap.isNullOrEmpty()) {
+        if (localMap.isNotEmpty()) {
             result.addAll(localMap.values)
         }
         return result
