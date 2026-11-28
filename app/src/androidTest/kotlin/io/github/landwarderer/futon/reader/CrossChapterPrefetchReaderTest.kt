@@ -88,7 +88,7 @@ class CrossChapterPrefetchReaderTest {
     }
 
     @Test
-    fun manualWebtoonNavigatesNewestFirstFeedInReadingOrder() = runBlocking {
+    fun manualWebtoonNavigatesNewestFirstFeedInReadingOrder() = runBlocking<Unit> {
         cache.clear(TestMangaSource)
         val id = -System.nanoTime()
         PageServer().use { server ->
