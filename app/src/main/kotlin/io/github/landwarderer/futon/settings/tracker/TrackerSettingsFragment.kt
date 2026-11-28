@@ -61,6 +61,7 @@ class TrackerSettingsFragment :
 			entryValues = TrackerDownloadStrategy.entries.names()
 			setDefaultValueCompat(TrackerDownloadStrategy.DISABLED.name)
 		}
+		updateSchedulePreferences()
 		dozeHelper.updatePreference()
 		updateCategoriesEnabled()
 	}
@@ -83,6 +84,7 @@ class TrackerSettingsFragment :
 
 	override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) {
 		when (key) {
+			AppSettings.KEY_TRACKER_DAILY -> updateSchedulePreferences()
 			AppSettings.KEY_TRACKER_NOTIFICATIONS -> updateNotificationsSummary()
 			AppSettings.KEY_TRACK_SOURCES,
 			AppSettings.KEY_TRACKER_ENABLED -> updateCategoriesEnabled()
@@ -126,6 +128,11 @@ class TrackerSettingsFragment :
 
 			else -> super.onPreferenceTreeClick(preference)
 		}
+	}
+
+	private fun updateSchedulePreferences() {
+		findPreference<Preference>(AppSettings.KEY_TRACKER_DAILY_TIME)?.isVisible = settings.isTrackerDaily
+		findPreference<Preference>(AppSettings.KEY_TRACKER_FREQUENCY)?.isVisible = !settings.isTrackerDaily
 	}
 
 	private fun updateNotificationsSummary() {

@@ -7,6 +7,8 @@ import io.github.landwarderer.futon.core.model.getPreferredBranch
 import io.github.landwarderer.futon.core.model.isLocal
 import io.github.landwarderer.futon.core.parser.CachingMangaRepository
 import io.github.landwarderer.futon.core.parser.MangaRepository
+import io.github.landwarderer.futon.core.model.isNovel
+import io.github.landwarderer.futon.details.data.inReadingOrder
 import io.github.landwarderer.futon.core.util.MultiMutex
 import io.github.landwarderer.futon.core.util.ext.printStackTraceDebug
 import io.github.landwarderer.futon.core.util.ext.toInstantOrNull
@@ -41,13 +43,16 @@ class CheckNewChaptersUseCase @Inject constructor(
 	}
 
 	suspend operator fun invoke(track: MangaTracking): MangaUpdates = mutex.withLock(track.manga.id) {
-		invokeImpl(track)
+		// Manual and scheduled checks can overlap. Compare with the last committed result.
+		val current = repository.getTrackOrNull(track.manga)
+			?: return@withLock MangaUpdates.Failure(track.manga, null)
+		invokeImpl(current)
 	}
 
 	suspend operator fun invoke(manga: Manga, currentChapterId: Long) = mutex.withLock(manga.id) {
 		runCatchingCancellable {
 			repository.updateTracks()
-			val details = getFullManga(manga)
+			val details = getFullManga(manga).inTrackerReadingOrder()
 			val track = repository.getTrackOrNull(manga) ?: return@withLock
 			val branch = checkNotNull(details.chapters?.findById(currentChapterId)).branch
 			val chapters = details.getChapters(branch)
@@ -73,8 +78,16 @@ class CheckNewChaptersUseCase @Inject constructor(
 	}
 
 	private suspend fun invokeImpl(track: MangaTracking): MangaUpdates = runCatchingCancellable {
-		val details = getFullManga(track.manga)
-		compare(track, details, getBranch(details, track.lastChapterId))
+		val source = getFullManga(track.manga)
+		val details = source.inTrackerReadingOrder()
+		val branch = getBranch(details, track.lastChapterId)
+		if (source !== details && source.getChapters(branch)?.lastOrNull()?.id == track.lastChapterId &&
+			details.getChapters(branch)?.lastOrNull()?.id != track.lastChapterId) {
+			// Older versions recorded the oldest row of a newest-first feed. Establish its baseline once.
+			MangaUpdates.Success(details, branch, emptyList(), isValid = false)
+		} else {
+			compare(track, details, branch)
+		}
 	}.getOrElse { error ->
 		MangaUpdates.Failure(
 			manga = track.manga,
@@ -106,6 +119,13 @@ class CheckNewChaptersUseCase @Inject constructor(
 
 		manga.chapters.isNullOrEmpty() -> fetchDetails(manga)
 		else -> manga
+	}
+
+	private fun Manga.inTrackerReadingOrder(): Manga {
+		val raw = chapters ?: return this
+		if (isNovel) return this
+		val ordered = raw.inReadingOrder()
+		return if (ordered === raw) this else copy(chapters = ordered)
 	}
 
 	private suspend fun fetchDetails(manga: Manga): Manga {

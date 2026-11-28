@@ -206,6 +206,12 @@ class AppSettings internal constructor(
 	val isTrackerWifiOnly: Boolean
 		get() = prefs.getBoolean(KEY_TRACKER_WIFI_ONLY, false)
 
+	val isTrackerDaily: Boolean
+		get() = prefs.getBoolean(KEY_TRACKER_DAILY, false)
+
+	val trackerDailyTime: String
+		get() = prefs.getString(KEY_TRACKER_DAILY_TIME, null) ?: "20:00"
+
 	val trackerFrequencyFactor: Float
 		get() = prefs.getString(KEY_TRACKER_FREQUENCY, null)?.toFloatOrNull() ?: 1f
 
@@ -800,6 +806,8 @@ class AppSettings internal constructor(
 		const val KEY_READER_ORIENTATION = "reader_orientation"
 		const val KEY_TRACKER_ENABLED = "tracker_enabled"
 		const val KEY_TRACKER_WIFI_ONLY = "tracker_wifi"
+		const val KEY_TRACKER_DAILY = "tracker_daily"
+		const val KEY_TRACKER_DAILY_TIME = "tracker_daily_time"
 		const val KEY_TRACKER_FREQUENCY = "tracker_freq"
 		const val KEY_TRACK_SOURCES = "track_sources"
 		const val KEY_TRACK_CATEGORIES = "track_categories"

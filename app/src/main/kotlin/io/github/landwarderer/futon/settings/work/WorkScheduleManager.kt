@@ -24,11 +24,11 @@ class WorkScheduleManager @Inject constructor(
 		when (key) {
 			AppSettings.KEY_TRACKER_ENABLED,
 			AppSettings.KEY_TRACKER_FREQUENCY,
-			AppSettings.KEY_TRACKER_WIFI_ONLY -> updateWorker(
-				scheduler = trackerScheduler,
-				isEnabled = settings.isTrackerEnabled,
-				force = key != AppSettings.KEY_TRACKER_ENABLED,
-			)
+			AppSettings.KEY_TRACKER_DAILY,
+			AppSettings.KEY_TRACKER_DAILY_TIME,
+			AppSettings.KEY_TRACKER_WIFI_ONLY -> processLifecycleScope.launch(Dispatchers.IO) {
+				trackerScheduler.schedule()
+			}
 
 			AppSettings.KEY_SUGGESTIONS,
 			AppSettings.KEY_SUGGESTIONS_WIFI_ONLY -> updateWorker(
@@ -48,7 +48,7 @@ class WorkScheduleManager @Inject constructor(
 	fun init() {
 		settings.subscribe(this)
 		processLifecycleScope.launch(Dispatchers.IO) {
-			updateWorkerImpl(trackerScheduler, settings.isTrackerEnabled, true) // always force due to adaptive interval
+			trackerScheduler.schedule()
 			updateWorkerImpl(suggestionScheduler, settings.isSuggestionsEnabled, false)
 			DownloadSchedulerWorker.scheduleAlarm(downloadScheduler.workManager, settings)
 		}

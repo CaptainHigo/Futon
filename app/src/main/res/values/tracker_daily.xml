@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="tracker_daily_title">Check daily at a set time</string>
+	<string name="tracker_daily_time">Time to check</string>
+</resources>

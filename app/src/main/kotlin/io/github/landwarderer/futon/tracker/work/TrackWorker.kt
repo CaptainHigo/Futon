@@ -26,7 +26,7 @@ import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.await
 import dagger.Lazy
-import dagger.Reusable
+import javax.inject.Singleton
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.landwarderer.futon.BuildConfig
@@ -66,7 +66,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.time.ZonedDateTime
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlin.math.roundToInt
@@ -82,6 +86,7 @@ class TrackWorker @AssistedInject constructor(
 	private val getTracksUseCase: GetTracksUseCase,
 	private val checkNewChaptersUseCase: CheckNewChaptersUseCase,
 	private val workManager: WorkManager,
+	private val scheduler: Scheduler,
 	private val localRepositoryLazy: Lazy<LocalMangaRepository>,
 	private val downloadSchedulerLazy: Lazy<DownloadWorker.Scheduler>,
 ) : CoroutineWorker(context, workerParams) {
@@ -91,8 +96,9 @@ class TrackWorker @AssistedInject constructor(
 	override suspend fun doWork(): Result {
 		notificationHelper.updateChannels()
 		val isForeground = trySetForeground()
-		return try {
-			doWorkImpl(isFullRun = isForeground && TAG_ONESHOT in tags)
+		val daily = TAG_DAILY in tags
+		val result = try {
+			doWorkImpl(isFullRun = daily || (isForeground && TAG_ONESHOT in tags))
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Throwable) {
@@ -103,6 +109,8 @@ class TrackWorker @AssistedInject constructor(
 				notificationManager.cancel(WORKER_NOTIFICATION_ID)
 			}
 		}
+		if (daily) scheduler.onDailyCheckFinished(id)
+		return result
 	}
 
 	private suspend fun doWorkImpl(isFullRun: Boolean): Result {
@@ -270,36 +278,61 @@ class TrackWorker @AssistedInject constructor(
 		}
 	}
 
-	@Reusable
+	@Singleton
 	class Scheduler @Inject constructor(
 		private val workManager: WorkManager,
 		private val settings: AppSettings,
 		private val dbProvider: Provider<MangaDatabase>,
 	) : PeriodicWorkScheduler {
 
-		override suspend fun schedule() {
+		private val scheduleLock = Mutex()
+
+		override suspend fun schedule() = reconcile()
+		suspend fun onDailyCheckFinished(id: UUID) = reconcile(completed = id)
+		suspend fun onClockChanged() = reconcile(clockChanged = true)
+
+		private suspend fun reconcile(completed: UUID? = null, clockChanged: Boolean = false) = scheduleLock.withLock {
+			val daily = settings.isTrackerDaily
+			val enabled = settings.isTrackerEnabled
+			if ((completed != null || clockChanged) && (!enabled || !daily)) return@withLock
 			val frequency = settings.trackerFrequencyFactor
-			if (frequency <= 0f) {
-				return unschedule()
+			if (!enabled || (!daily && frequency <= 0f)) {
+				workManager.cancelUniqueWork(TAG).await()
+				return@withLock
 			}
 			val constraints = createConstraints()
-			val runCount = dbProvider.get().getTracksDao().getTracksCount()
-			val runsPerFullCheck = (runCount / BATCH_SIZE.toFloat()).toIntUp().coerceAtLeast(1)
-			val interval = (18 / runsPerFullCheck / frequency).roundToInt().coerceAtLeast(2)
-			val request = PeriodicWorkRequestBuilder<TrackWorker>(interval.toLong(), TimeUnit.HOURS)
-				.setConstraints(constraints)
+			val request = if (daily) {
+				val now = ZonedDateTime.now()
+				val time = settings.trackerDailyTime
+				val slot = "$TAG_DAILY/$time/${now.zone.id}"
+				val current = workManager.awaitUniqueWorkInfoByName(TAG).firstOrNull { !it.state.isFinished }
+				if (completed != null && current?.id != completed) return@withLock
+				val sameSlot = current != null && slot in current.tags
+				if (sameSlot && completed == null && !clockChanged && current?.constraints == constraints) return@withLock
+				// A pending run may be overdue while the phone is offline. Retain its time on a network preference change.
+				val pending = current?.nextScheduleTimeMillis?.takeIf {
+					sameSlot && completed == null && !clockChanged && it != Long.MAX_VALUE
+				}
+				PeriodicWorkRequestBuilder<TrackWorker>(1, TimeUnit.DAYS)
+					.addTag(TAG_DAILY)
+					.addTag(slot)
+					.setNextScheduleTimeOverride(pending ?: nextChapterCheck(now, time).toEpochMilli())
+			} else {
+				val runCount = dbProvider.get().getTracksDao().getTracksCount()
+				val runsPerFullCheck = (runCount / BATCH_SIZE.toFloat()).toIntUp().coerceAtLeast(1)
+				val interval = (18 / runsPerFullCheck / frequency).roundToInt().coerceAtLeast(2)
+				PeriodicWorkRequestBuilder<TrackWorker>(interval.toLong(), TimeUnit.HOURS)
+					.clearNextScheduleTimeOverride()
+			}.setConstraints(constraints)
 				.addTag(TAG)
 				.setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.MINUTES)
 				.build()
-			workManager
-				.enqueueUniquePeriodicWork(TAG, ExistingPeriodicWorkPolicy.UPDATE, request)
-				.await()
+			workManager.enqueueUniquePeriodicWork(TAG, ExistingPeriodicWorkPolicy.UPDATE, request).await()
+			Unit
 		}
 
 		override suspend fun unschedule() {
-			workManager
-				.cancelUniqueWork(TAG)
-				.await()
+			scheduleLock.withLock { workManager.cancelUniqueWork(TAG).await() }
 		}
 
 		override suspend fun isScheduled(): Boolean {
@@ -338,6 +371,7 @@ class TrackWorker @AssistedInject constructor(
 		const val WORKER_CHANNEL_ID = "track_worker"
 		const val WORKER_NOTIFICATION_ID = 35
 		const val TAG = "tracking"
+		const val TAG_DAILY = "tracking_daily"
 		const val TAG_ONESHOT = "tracking_oneshot"
 		const val MAX_PARALLELISM = 6
 		val BATCH_SIZE = if (BuildConfig.DEBUG) 20 else 46

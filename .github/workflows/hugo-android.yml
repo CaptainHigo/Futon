@@ -25,7 +25,7 @@ jobs:
       - name: Compiler et vérifier Futon Hugo
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleHugo :app:testDebugUnitTest :app:lintHugo --no-daemon -PversionCode=90904 -PversionName=9.9-hugo.4
+          ./gradlew :app:assembleHugo :app:testDebugUnitTest :app:lintHugo --no-daemon -PversionCode=90905 -PversionName=9.9-hugo.5
       - name: Vérifier l'identité Android
         run: |
           build_tools=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1 | xargs dirname)

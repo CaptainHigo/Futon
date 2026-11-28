@@ -17,6 +17,18 @@
 		android:summary="@string/tracker_wifi_only_summary"
 		android:title="@string/only_using_wifi" />
 
+	<SwitchPreferenceCompat
+		android:defaultValue="false"
+		android:dependency="tracker_enabled"
+		android:key="tracker_daily"
+		android:title="@string/tracker_daily_title" />
+
+	<io.github.landwarderer.futon.settings.utils.TimePreference
+		android:defaultValue="20:00"
+		android:dependency="tracker_daily"
+		android:key="tracker_daily_time"
+		android:title="@string/tracker_daily_time" />
+
 	<ListPreference
 		android:defaultValue="1"
 		android:dependency="tracker_enabled"
