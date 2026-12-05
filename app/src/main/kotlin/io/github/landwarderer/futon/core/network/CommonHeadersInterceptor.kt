@@ -48,7 +48,12 @@ class CommonHeadersInterceptor @Inject constructor(
 			headersBuilder.trySet(CommonHeaders.REFERER, "https://$idn/")
 		}
 		val newRequest = request.newBuilder().headers(headersBuilder.build()).build()
-		return repository?.interceptSafe(ProxyChain(chain, newRequest)) ?: chain.proceed(newRequest)
+		val sourceRequest = if (MangaBallAddress.appliesTo(source)) {
+			MangaBallAddress.updateRequest(newRequest)
+		} else {
+			newRequest
+		}
+		return repository?.interceptSafe(ProxyChain(chain, sourceRequest)) ?: chain.proceed(sourceRequest)
 	}
 
 	private fun Headers.Builder.trySet(name: String, value: String) = try {

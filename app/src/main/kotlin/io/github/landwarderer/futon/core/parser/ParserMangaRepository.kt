@@ -7,6 +7,7 @@ import io.github.landwarderer.futon.core.cache.MemoryContentCache
 import io.github.landwarderer.futon.core.exceptions.CloudFlareProtectedException
 import io.github.landwarderer.futon.core.exceptions.InteractiveActionRequiredException
 import io.github.landwarderer.futon.core.exceptions.ProxyConfigException
+import io.github.landwarderer.futon.core.network.MangaBallAddress
 import io.github.landwarderer.futon.core.prefs.SourceSettings
 import org.koitharu.kotatsu.parsers.MangaParser
 import org.koitharu.kotatsu.parsers.MangaParserAuthProvider
@@ -64,7 +65,8 @@ class ParserMangaRepository(
 
 	override suspend fun getList(offset: Int, order: SortOrder?, filter: MangaListFilter?): List<Manga> {
 		return withMirrors {
-			parser.getList(offset, order ?: defaultSortOrder, filter ?: MangaListFilter.EMPTY)
+			val list = parser.getList(offset, order ?: defaultSortOrder, filter ?: MangaListFilter.EMPTY)
+			if (MangaBallAddress.appliesTo(source)) list.map(MangaBallAddress::updatePublicUrl) else list
 		}
 	}
 
@@ -89,7 +91,8 @@ class ParserMangaRepository(
 	override suspend fun getRelatedMangaImpl(seed: Manga): List<Manga> = parser.getRelatedManga(seed)
 
 	override suspend fun getDetailsImpl(manga: Manga): Manga = withMirrors {
-		parser.getDetails(manga)
+		val details = parser.getDetails(manga)
+		if (MangaBallAddress.appliesTo(source)) MangaBallAddress.updatePublicUrl(details) else details
 	}
 
 	fun getAuthProvider(): MangaParserAuthProvider? = parser.authorizationProvider
