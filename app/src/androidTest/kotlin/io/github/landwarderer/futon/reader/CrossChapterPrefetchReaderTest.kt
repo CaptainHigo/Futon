@@ -27,7 +27,10 @@ import io.github.landwarderer.futon.core.prefs.ReaderMode
 import io.github.landwarderer.futon.reader.ui.ReaderActivity
 import io.github.landwarderer.futon.reader.ui.ReaderState
 import io.github.landwarderer.futon.reader.ui.ReaderViewModel
+import androidx.recyclerview.widget.LinearLayoutManager
+import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonImageView
 import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonReaderFragment
+import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonRecyclerView
 import io.github.landwarderer.futon.reader.ui.pager.webtoon.WebtoonScalingFrame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -116,6 +119,7 @@ class CrossChapterPrefetchReaderTest {
                 val sequence = model.content.value.pages.map { it.chapterId }.distinct()
                 assertEquals(181L, sequence[sequence.indexOf(180L) + 1])
                 awaitRequest(server, "/180/9", ReaderMode.WEBTOON)
+                awaitWebtoonLayout(scenario)
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 lateinit var before: ReaderState
                 scenario.onActivity { activity ->
@@ -142,6 +146,24 @@ class CrossChapterPrefetchReaderTest {
                 withTimeout(30_000) { model.uiState.first { it?.chapter?.id == 180L } }
                 scenario.onActivity { it.findViewById<View>(R.id.button_prev).performClick() }
                 withTimeout(30_000) { model.uiState.first { it?.chapter?.id == 179L } }
+            }
+        }
+    }
+
+    // A received HTTP request does not mean the image has been decoded and measured.
+    // The reader reports the page at the bottom edge, which can change during that first layout.
+    private suspend fun awaitWebtoonLayout(scenario: ActivityScenario<ReaderActivity>) {
+        withTimeout(30_000) {
+            var ready = false
+            while (!ready) {
+                scenario.onActivity { activity ->
+                    val list = activity.findViewById<WebtoonRecyclerView>(R.id.recyclerView) ?: return@onActivity
+                    val layout = list.layoutManager as? LinearLayoutManager ?: return@onActivity
+                    val first = layout.findViewByPosition(layout.findFirstVisibleItemPosition())
+                    val image = first?.findViewById<WebtoonImageView>(R.id.ssiv)
+                    ready = image?.isReady == true && !list.isLayoutRequested && !image.isLayoutRequested
+                }
+                if (!ready) delay(32)
             }
         }
     }

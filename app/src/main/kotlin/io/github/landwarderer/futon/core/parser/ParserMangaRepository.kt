@@ -64,9 +64,10 @@ class ParserMangaRepository(
 	override fun intercept(chain: Interceptor.Chain): Response = parser.intercept(chain)
 
 	override suspend fun getList(offset: Int, order: SortOrder?, filter: MangaListFilter?): List<Manga> {
-		return withMirrors {
-			val list = parser.getList(offset, order ?: defaultSortOrder, filter ?: MangaListFilter.EMPTY)
-			if (MangaBallAddress.appliesTo(source)) list.map(MangaBallAddress::updatePublicUrl) else list
+		val criteria = filter ?: MangaListFilter.EMPTY
+		// No matches and the end of a paginated list are both successful responses.
+		return withMirrors(allowEmpty = offset > 0 || criteria != MangaListFilter.EMPTY) {
+			parser.getList(offset, order ?: defaultSortOrder, criteria).withCurrentPublicUrls()
 		}
 	}
 
@@ -88,7 +89,11 @@ class ParserMangaRepository(
 		parser.getFavicons()
 	}
 
-	override suspend fun getRelatedMangaImpl(seed: Manga): List<Manga> = parser.getRelatedManga(seed)
+	override suspend fun getRelatedMangaImpl(seed: Manga): List<Manga> =
+		parser.getRelatedManga(seed).withCurrentPublicUrls()
+
+	private fun List<Manga>.withCurrentPublicUrls(): List<Manga> =
+		if (MangaBallAddress.appliesTo(source)) map(MangaBallAddress::updatePublicUrl) else this
 
 	override suspend fun getDetailsImpl(manga: Manga): Manga = withMirrors {
 		val details = parser.getDetails(manga)
@@ -113,25 +118,20 @@ class ParserMangaRepository(
 
 	fun getConfig() = parser.config as SourceSettings
 
-	private suspend fun <T : Any> withMirrors(block: suspend () -> T): T {
+	private suspend fun <T : Any> withMirrors(allowEmpty: Boolean = false, block: suspend () -> T): T {
 		if (!mirrorSwitcher.isEnabled) {
 			return block()
 		}
 		val initialResult = runCatchingCancellable { block() }
-		if (initialResult.isValidResult()) {
+		if (initialResult.isValidResult(allowEmpty)) {
 			return initialResult.getOrThrow()
 		}
-		val newResult = mirrorSwitcher.trySwitchMirror(this, block)
+		val newResult = mirrorSwitcher.trySwitchMirror(this, allowEmpty, block)
 		return newResult ?: initialResult.getOrThrow()
 	}
 
-	private fun Result<Any>.isValidResult() = fold(
-		onSuccess = {
-			when (it) {
-				is Collection<*> -> it.isNotEmpty()
-				else -> true
-			}
-		},
+	private fun Result<Any>.isValidResult(allowEmpty: Boolean) = fold(
+		onSuccess = { isUsableMirrorResult(it, allowEmpty) },
 		onFailure = {
 			when (it.cause) {
 				is CloudFlareProtectedException,
