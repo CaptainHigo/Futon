@@ -48,7 +48,7 @@ class MirrorSwitcher @Inject constructor(
 			redirect = { findRedirect(repository) },
 			setHost = { repository.domain = it },
 			allowEmpty = allowEmpty,
-			loader = loader,
+			loader = { runCatchingCancellable { loader() }.getOrNull() },
 		)
 		if (result == null) {
 			blacklist.add(source)
@@ -122,7 +122,7 @@ internal suspend fun <T : Any> tryMirrorHosts(
 		for (host in candidates) {
 			currentCoroutineContext().ensureActive()
 			setHost(host)
-			val result = runCatchingCancellable { loader() }.getOrNull()
+			val result = loader()
 			currentCoroutineContext().ensureActive()
 			if (result != null && isUsableMirrorResult(result, allowEmpty)) {
 				accepted = true
